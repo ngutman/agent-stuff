@@ -6,7 +6,7 @@ import type {
 } from "@mariozechner/pi-coding-agent";
 import { SessionManager } from "@mariozechner/pi-coding-agent";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 type CacheEntry = {
@@ -245,8 +245,17 @@ function buildPrompt(session: SessionInfo, transcript: TranscriptData): string {
 	].join("\n");
 }
 
-function fingerprintOf(session: SessionInfo): string {
-	return `${session.modified.getTime()}:${session.messageCount}`;
+function fingerprintOf(session: SessionInfo, modifiedMs?: number): string {
+	return `${modifiedMs ?? session.modified.getTime()}:${session.messageCount}`;
+}
+
+async function fingerprintAfterWrite(session: SessionInfo): Promise<string> {
+	try {
+		const info = await stat(session.path);
+		return fingerprintOf(session, info.mtime.getTime());
+	} catch {
+		return fingerprintOf(session);
+	}
 }
 
 async function loadCache(): Promise<CacheState> {
@@ -268,7 +277,9 @@ async function loadCache(): Promise<CacheState> {
 async function saveCache(cache: CacheState): Promise<void> {
 	const path = getCachePath();
 	await mkdir(dirname(path), { recursive: true });
-	await writeFile(path, JSON.stringify(cache, null, 2), "utf-8");
+	const tmpPath = `${path}.tmp-${process.pid}-${Date.now()}`;
+	await writeFile(tmpPath, JSON.stringify(cache, null, 2), "utf-8");
+	await rename(tmpPath, path);
 }
 
 function shouldProcessSession(session: SessionInfo, cache: CacheState, opts: RenameOptions): boolean {
@@ -398,13 +409,14 @@ async function renameSessions(pi: ExtensionAPI, opts: RenameOptions, hooks: Rena
 				}
 
 				report.changes.push({ path: session.path, from: currentName, to: normalized });
-				if (!opts.dryRun) manager.appendSessionInfo(normalized);
-
-				cache.bySessionPath[session.path] = {
-					fingerprint: fingerprintOf(session),
-					name: normalized,
-					updatedAt: Date.now(),
-				};
+				if (!opts.dryRun) {
+					manager.appendSessionInfo(normalized);
+					cache.bySessionPath[session.path] = {
+						fingerprint: await fingerprintAfterWrite(session),
+						name: normalized,
+						updatedAt: Date.now(),
+					};
+				}
 				report.renamed += 1;
 
 				const from = currentName || "(unnamed)";

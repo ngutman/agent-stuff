@@ -18,7 +18,7 @@ jobs:
           node-version: 22
 
       - name: Validate package metadata
-        run: node -e "const pkg=require('./package.json'); if(!pkg.pi?.extensions?.length){throw new Error('pi.extensions is required')}"
+        run: node -e "const fs=require('node:fs'); const pkg=require('./package.json'); if(!pkg.pi?.extensions?.length){throw new Error('pi.extensions is required')} for (const p of pkg.pi.extensions) { if (!fs.existsSync(p)) { throw new Error('Missing extension file: ' + p); } }"
 
       - name: npm pack dry run
         run: npm pack --dry-run
